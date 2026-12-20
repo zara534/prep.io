@@ -1,19 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Calendar, Clock, Plus } from 'lucide-react';
+import { ArrowRight, BookOpen, Calendar, Clock, Library, Plus, RotateCcw, Timer } from 'lucide-react';
 import {
   ALL_TOPICS,
   SUBJECTS,
   TOPIC_MAP,
   TopicStatus,
 } from '../data/syllabus';
+import { hasLesson } from '../data/lessons';
 import { AppState, getOffsetDateISO, getTodayISO } from '../hooks/useAppState';
 
 interface DashboardViewProps {
   state: AppState;
   getStatus: (id: string) => TopicStatus;
-  onNavigate: (view: 'dash' | 'subs' | 'rev' | 'plan' | 'log' | 'set') => void;
+  onNavigate: (view: 'dash' | 'subs' | 'cbt' | 'rev' | 'lib' | 'plan' | 'log' | 'set') => void;
   onOpenSubject: (subIndex: number) => void;
   onQuickLogTopic: (topicId: string) => void;
+  onOpenLesson: (topicId: string) => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -22,6 +24,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onNavigate,
   onOpenSubject,
   onQuickLogTopic,
+  onOpenLesson,
 }) => {
   const todayISO = getTodayISO();
 
@@ -80,6 +83,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const diff = new Date(`${state.exam}T00:00:00`).getTime() - new Date(`${todayISO}T00:00:00`).getTime();
     return Math.ceil(diff / 86_400_000);
   }, [state.exam, todayISO]);
+
+  const allLessonTopics = useMemo(() => ALL_TOPICS.filter((t) => hasLesson(t.id)), []);
+  const totalQuizzedCount = useMemo(
+    () => allLessonTopics.filter((t) => Boolean(state.quizScores[t.id])).length,
+    [allLessonTopics, state.quizScores]
+  );
+  const lastLessonTopic =
+    state.lastLessonId && hasLesson(state.lastLessonId) ? TOPIC_MAP[state.lastLessonId] : undefined;
+  const resumeLesson =
+    lastLessonTopic ??
+    allLessonTopics.find((t) => getStatus(t.id) === 1) ??
+    allLessonTopics.find((t) => getStatus(t.id) !== 3) ??
+    allLessonTopics[0];
+  const isResumingRecent = Boolean(lastLessonTopic);
+  const weakQuestionCount = Object.keys(state.missedQuestions).length;
+  const savedRefCount = state.bookmarkedRefs.length;
+  const latestCbt = state.cbtHistory[0];
 
   const ringRadius = 46;
   const ringCircumference = 2 * Math.PI * ringRadius;
@@ -202,6 +222,79 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </p>
             </div>
           </div>
+
+          {resumeLesson && (
+            <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800/80 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    {isResumingRecent ? 'Continue reading' : 'Next lesson'} · All 12 subjects ({totalQuizzedCount}/{allLessonTopics.length} quizzed)
+                  </p>
+                  <p className="text-xs sm:text-sm font-medium text-slate-800 dark:text-slate-100 truncate mt-0.5">
+                    {SUBJECTS[resumeLesson.subIndex].shortName} · SS{resumeLesson.ssLevel} · {resumeLesson.name}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenLesson(resumeLesson.id)}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>{isResumingRecent ? 'Resume' : 'Study'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('cbt')}
+                  className="min-h-[38px] px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0E14] hover:border-indigo-400 text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                    <Timer className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span className="truncate">CBT</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0 hidden sm:inline">
+                    {latestCbt ? `${Math.round((latestCbt.score / Math.max(1, latestCbt.total)) * 100)}%` : 'Go'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('rev')}
+                  className="min-h-[38px] px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0E14] hover:border-amber-400 text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                    <RotateCcw className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span className="truncate">Weak</span>
+                  </span>
+                  <span
+                    className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                      weakQuestionCount > 0
+                        ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {weakQuestionCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('lib')}
+                  className="min-h-[38px] px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0E14] hover:border-sky-400 text-left flex items-center justify-between gap-1.5 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
+                    <Library className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                    <span className="truncate">Library</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0 hidden sm:inline">
+                    {savedRefCount > 0 ? savedRefCount : 'Ref'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </section>
 
         <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#11141C] p-4 sm:p-6 flex flex-col justify-between min-w-0">

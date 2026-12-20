@@ -4,12 +4,15 @@ import {
   Calendar,
   Clock,
   LayoutDashboard,
+  Library,
   Moon,
   RotateCcw,
   Settings,
   Sun,
+  Timer,
 } from 'lucide-react';
-import { ALL_TOPICS } from './data/syllabus';
+import { ALL_TOPICS, TOPIC_MAP } from './data/syllabus';
+import { getLesson } from './data/lessons';
 import { useAppState, StudyPlanEntry } from './hooks/useAppState';
 import { DashboardView } from './components/DashboardView';
 import { SubjectsView } from './components/SubjectsView';
@@ -17,14 +20,20 @@ import { RevisionView } from './components/RevisionView';
 import { PlannerView } from './components/PlannerView';
 import { FocusTimerState, LogView } from './components/LogView';
 import { SettingsView } from './components/SettingsView';
+import { LessonView } from './components/LessonView';
+import { SubjectQuizView } from './components/SubjectQuizView';
+import { MockExamView } from './components/MockExamView';
+import { LibraryView } from './components/LibraryView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 
-type ViewKey = 'dash' | 'subs' | 'rev' | 'plan' | 'log' | 'set';
+type ViewKey = 'dash' | 'subs' | 'cbt' | 'rev' | 'lib' | 'plan' | 'log' | 'set';
 
 const NAV_ITEMS: { key: ViewKey; label: string; mobileLabel: string; icon: React.FC<{ className?: string }> }[] = [
   { key: 'dash', label: 'Dashboard', mobileLabel: 'Home', icon: LayoutDashboard },
   { key: 'subs', label: 'All Subjects', mobileLabel: 'Subjects', icon: BookOpen },
+  { key: 'cbt', label: 'Timed CBT', mobileLabel: 'CBT', icon: Timer },
   { key: 'rev', label: 'Revision Centre', mobileLabel: 'Revise', icon: RotateCcw },
+  { key: 'lib', label: 'Reference Library', mobileLabel: 'Library', icon: Library },
   { key: 'plan', label: 'Study Planner', mobileLabel: 'Planner', icon: Calendar },
   { key: 'log', label: 'Study Log', mobileLabel: 'Log', icon: Clock },
   { key: 'set', label: 'Settings', mobileLabel: 'Settings', icon: Settings },
@@ -36,10 +45,19 @@ export function App() {
     updateState,
     getStatus,
     setTopicStatus,
+    setLastLesson,
     addLogEntry,
     deleteLogEntry,
     addPlanEntry,
     deletePlanEntry,
+    saveQuizResult,
+    recordQuizOutcomes,
+    clearMissedQuestion,
+    clearAllMissedQuestions,
+    saveCbtResult,
+    saveActiveCbt,
+    toggleBookmarkRef,
+    saveTopicNote,
     resetAllData,
     importData,
   } = useAppState();
@@ -47,6 +65,8 @@ export function App() {
   const [view, setView] = useState<ViewKey>('dash');
   const [selectedSubIndex, setSelectedSubIndex] = useState(0);
   const [preselectedTopicId, setPreselectedTopicId] = useState('');
+  const [activeLessonTopicId, setActiveLessonTopicId] = useState<string | null>(null);
+  const [activeMixedQuizSubIndex, setActiveMixedQuizSubIndex] = useState<number | null>(null);
   const [timer, setTimer] = useState<FocusTimerState>({
     topicId: '',
     running: false,
@@ -63,6 +83,8 @@ export function App() {
   }, [timer.running]);
 
   const navigateTo = (nextView: ViewKey) => {
+    setActiveLessonTopicId(null);
+    setActiveMixedQuizSubIndex(null);
     setView(nextView);
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -77,13 +99,31 @@ export function App() {
     navigateTo('log');
   };
 
+  const handleOpenLesson = (topicId: string) => {
+    if (!getLesson(topicId)) return;
+    setLastLesson(topicId);
+    setActiveMixedQuizSubIndex(null);
+    setActiveLessonTopicId(topicId);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
+  const handleStartMixedQuiz = (subIndex: number) => {
+    setActiveLessonTopicId(null);
+    setActiveMixedQuizSubIndex(subIndex);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  };
+
   const handleCompletePlanToLog = (entry: StudyPlanEntry) => {
     addLogEntry(entry.t, 30, 'Completed planned session');
     deletePlanEntry(entry.id);
   };
 
+  const activeLesson = activeLessonTopicId ? getLesson(activeLessonTopicId) : undefined;
+  const activeLessonTopic = activeLessonTopicId ? TOPIC_MAP[activeLessonTopicId] : undefined;
+
   const completedCount = ALL_TOPICS.filter((t) => getStatus(t.id) === 3).length;
   const overallPct = Math.round((completedCount / ALL_TOPICS.length) * 100);
+  const weakCount = Object.keys(state.missedQuestions).length;
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row overflow-x-clip">
@@ -121,6 +161,11 @@ export function App() {
                   <Icon className="w-[18px] h-[18px] shrink-0" />
                   <span>{label}</span>
                 </span>
+                {key === 'rev' && weakCount > 0 && (
+                  <span className="font-mono text-[11px] font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                    {weakCount}
+                  </span>
+                )}
                 {key === 'log' && timer.running && (
                   <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-300 tabular-nums">
                     {Math.floor(timer.elapsedSeconds / 60)}:
@@ -210,34 +255,97 @@ export function App() {
 
       {/* Main Content Viewport */}
       <main className="flex-1 min-w-0 px-3.5 sm:px-6 lg:px-10 py-4 sm:py-6 pb-24 md:pb-12 max-w-6xl mx-auto w-full">
-        {view === 'dash' && (
-          <DashboardView
-            state={state}
-            getStatus={getStatus}
-            onNavigate={navigateTo}
-            onOpenSubject={handleOpenSubject}
-            onQuickLogTopic={handleQuickLogTopic}
+        {activeLesson && activeLessonTopic ? (
+          <LessonView
+            key={activeLessonTopic.id}
+            topic={activeLessonTopic}
+            lesson={activeLesson}
+            status={getStatus(activeLessonTopic.id)}
+            quizScore={state.quizScores[activeLessonTopic.id]}
+            note={state.notes[activeLessonTopic.id] ?? ''}
+            fontSize={state.fontSize}
+            onChangeFontSize={(fontSize) => updateState({ fontSize })}
+            onBack={() => {
+              setActiveLessonTopicId(null);
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onSetStatus={(nextStatus) => setTopicStatus(activeLessonTopic.id, nextStatus)}
+            onSaveQuizResult={(score, total) =>
+              saveQuizResult(activeLessonTopic.id, score, total)
+            }
+            onRecordQuizOutcomes={recordQuizOutcomes}
+            onSaveNote={(noteText) => saveTopicNote(activeLessonTopic.id, noteText)}
+            onLogTopic={() => handleQuickLogTopic(activeLessonTopic.id)}
           />
-        )}
+        ) : activeMixedQuizSubIndex !== null ? (
+          <SubjectQuizView
+            subIndex={activeMixedQuizSubIndex}
+            onBack={() => {
+              setActiveMixedQuizSubIndex(null);
+              window.scrollTo({ top: 0, behavior: 'auto' });
+            }}
+            onOpenLesson={handleOpenLesson}
+            onRecordQuizOutcomes={recordQuizOutcomes}
+          />
+        ) : (
+          <>
+            {view === 'dash' && (
+              <DashboardView
+                state={state}
+                getStatus={getStatus}
+                onNavigate={navigateTo}
+                onOpenSubject={handleOpenSubject}
+                onQuickLogTopic={handleQuickLogTopic}
+                onOpenLesson={handleOpenLesson}
+              />
+            )}
 
-        {view === 'subs' && (
-          <SubjectsView
-            selectedSubIndex={selectedSubIndex}
-            onSelectSubject={setSelectedSubIndex}
-            getStatus={getStatus}
-            onSetStatus={setTopicStatus}
-            onQuickLogTopic={handleQuickLogTopic}
-          />
-        )}
+            {view === 'subs' && (
+              <SubjectsView
+                selectedSubIndex={selectedSubIndex}
+                onSelectSubject={setSelectedSubIndex}
+                getStatus={getStatus}
+                onSetStatus={setTopicStatus}
+                onQuickLogTopic={handleQuickLogTopic}
+                quizScores={state.quizScores}
+                onOpenLesson={handleOpenLesson}
+                onStartMixedQuiz={handleStartMixedQuiz}
+              />
+            )}
 
-        {view === 'rev' && (
-          <RevisionView
-            getStatus={getStatus}
-            onSetStatus={setTopicStatus}
-            onQuickLogTopic={handleQuickLogTopic}
-            onBrowseSubjects={() => navigateTo('subs')}
-          />
-        )}
+            {view === 'cbt' && (
+              <MockExamView
+                cbtHistory={state.cbtHistory}
+                activeCbt={state.activeCbt}
+                onSaveActiveCbt={saveActiveCbt}
+                onSaveCbtResult={saveCbtResult}
+                onRecordQuizOutcomes={recordQuizOutcomes}
+                onOpenLesson={handleOpenLesson}
+                onLogStudySession={(topicId, minutes, note) => addLogEntry(topicId, minutes, note)}
+              />
+            )}
+
+            {view === 'rev' && (
+              <RevisionView
+                getStatus={getStatus}
+                onSetStatus={setTopicStatus}
+                onQuickLogTopic={handleQuickLogTopic}
+                onBrowseSubjects={() => navigateTo('subs')}
+                onOpenLesson={handleOpenLesson}
+                missedQuestions={state.missedQuestions}
+                onRecordQuizOutcomes={recordQuizOutcomes}
+                onClearMissedQuestion={clearMissedQuestion}
+                onClearAllMissed={clearAllMissedQuestions}
+              />
+            )}
+
+            {view === 'lib' && (
+              <LibraryView
+                bookmarkedRefs={state.bookmarkedRefs}
+                onToggleBookmark={toggleBookmarkRef}
+                onOpenLesson={handleOpenLesson}
+              />
+            )}
 
         {view === 'plan' && (
           <PlannerView
@@ -270,6 +378,8 @@ export function App() {
             onReset={resetAllData}
           />
         )}
+          </>
+        )}
       </main>
 
       {/* Mobile Bottom Tab Bar (5 core tabs, 60px + safe-area) */}
@@ -278,7 +388,7 @@ export function App() {
         className="md:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-[#0D1017]/95 backdrop-blur-md pb-safe"
       >
         <div className="grid grid-cols-5 h-[60px]">
-          {NAV_ITEMS.filter((item) => item.key !== 'set').map(
+          {NAV_ITEMS.filter((item) => item.key !== 'set' && item.key !== 'plan' && item.key !== 'lib').map(
             ({ key, mobileLabel, icon: Icon }) => {
               const active = view === key;
               return (

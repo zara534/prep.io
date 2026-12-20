@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Clock, Search, X } from 'lucide-react';
+import { BookOpen, Check, ChevronDown, Clock, Search, Shuffle, X } from 'lucide-react';
 import {
   ALL_TOPICS,
   STATUS_META,
@@ -7,6 +7,8 @@ import {
   Topic,
   TopicStatus,
 } from '../data/syllabus';
+import { getSubjectLessonCount, hasLesson } from '../data/lessons';
+import { QuizScoreRecord } from '../hooks/useAppState';
 
 interface SubjectsViewProps {
   selectedSubIndex: number;
@@ -14,7 +16,20 @@ interface SubjectsViewProps {
   getStatus: (topicId: string) => TopicStatus;
   onSetStatus: (topicId: string, status: TopicStatus) => void;
   onQuickLogTopic: (topicId: string) => void;
+  quizScores: Record<string, QuizScoreRecord>;
+  onOpenLesson: (topicId: string) => void;
+  onStartMixedQuiz: (subIndex: number) => void;
 }
+
+const ROADMAP_PHASES = [
+  { phase: 'Phase 1', title: 'Lesson Reader, Quiz Engine & Biology SS1', done: true },
+  { phase: 'Phase 2', title: 'Biology SS2 & SS3 Complete + Mixed Quiz & Retry Missed', done: true },
+  { phase: 'Phase 3', title: 'Chemistry (SS1–SS3 Complete)', done: true },
+  { phase: 'Phase 4', title: 'Physics (SS1–SS3 Complete)', done: true },
+  { phase: 'Phase 5', title: 'Mathematics & English Language (SS1–SS3 Complete)', done: true },
+  { phase: 'Phase 6', title: 'Economics, CRS & Civic Education (SS1–SS3 Complete)', done: true },
+  { phase: 'Phase 7', title: 'Agric Science, Livestock Farming, Igbo & Digital Tech (SS1–SS3 Complete)', done: true },
+];
 
 export const SubjectsView: React.FC<SubjectsViewProps> = ({
   selectedSubIndex,
@@ -22,10 +37,14 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
   getStatus,
   onSetStatus,
   onQuickLogTopic,
+  quizScores,
+  onOpenLesson,
+  onStartMixedQuiz,
 }) => {
   const [ssIndex, setSsIndex] = useState<0 | 1 | 2>(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | TopicStatus>('all');
+  const [showRoadmap, setShowRoadmap] = useState(false);
 
   const activeSubject = SUBJECTS[selectedSubIndex];
 
@@ -58,6 +77,16 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
       return topic.name.toLowerCase().includes(q);
     });
   }, [activeSubject, ssIndex, searchQuery, statusFilter, getStatus, isGlobalSearch]);
+
+  const levelLessonCount = useMemo(
+    () => activeSubject.ss[ssIndex].filter((t) => hasLesson(t.id)).length,
+    [activeSubject, ssIndex]
+  );
+
+  const subjectLessonCount = useMemo(
+    () => getSubjectLessonCount(activeSubject.index),
+    [activeSubject.index]
+  );
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -229,6 +258,59 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
                   );
                 })}
               </div>
+
+              {(levelLessonCount > 0 || subjectLessonCount > 0) && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p className="text-xs text-indigo-700 dark:text-indigo-300 tabular-nums">
+                    {levelLessonCount} lessons in SS{ssIndex + 1} · {subjectLessonCount} total in {activeSubject.shortName}
+                  </p>
+                  {subjectLessonCount >= 5 && (
+                    <button
+                      type="button"
+                      onClick={() => onStartMixedQuiz(activeSubject.index)}
+                      className="min-h-[34px] px-3 py-1 rounded-lg bg-indigo-700 hover:bg-indigo-600 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+                    >
+                      <Shuffle className="w-3.5 h-3.5" />
+                      <span>Mixed Quiz (10Q)</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-2.5">
+                <button
+                  type="button"
+                  onClick={() => setShowRoadmap((v) => !v)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-indigo-700 dark:hover:text-indigo-300 cursor-pointer"
+                >
+                  <span>All-Subjects WAEC & JAMB Lesson Roadmap</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${
+                      showRoadmap ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {showRoadmap && (
+                  <div className="mt-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B0E14] p-3 space-y-1.5 text-xs">
+                    {ROADMAP_PHASES.map((item) => (
+                      <div key={item.phase} className="flex items-start justify-between gap-3">
+                        <span className="text-slate-700 dark:text-slate-300">
+                          <span className="font-semibold">{item.phase}:</span> {item.title}
+                        </span>
+                        <span
+                          className={`font-mono shrink-0 ${
+                            item.done
+                              ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                              : 'text-slate-400 dark:text-slate-500'
+                          }`}
+                        >
+                          {item.done ? 'Ready' : 'Queued'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </>
           )}
 
@@ -271,10 +353,21 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
               displayedTopics.map((topic) => {
                 const status = getStatus(topic.id);
                 const isDone = status === 3;
+                const lessonReady = hasLesson(topic.id);
+                const quizScore = quizScores[topic.id];
+
+                const metaParts: string[] = [];
+                if (isGlobalSearch) {
+                  metaParts.push(`${SUBJECTS[topic.subIndex].shortName} · SS${topic.ssLevel}`);
+                }
+                if (lessonReady) {
+                  metaParts.push(quizScore ? `Best quiz ${quizScore.best}/${quizScore.total}` : 'Lesson & quiz');
+                }
+
                 return (
                   <div
                     key={topic.id}
-                    className="py-2.5 flex items-center justify-between gap-2.5 min-h-[50px]"
+                    className="py-2.5 flex items-center justify-between gap-2 min-h-[52px]"
                   >
                     <div className="flex-1 min-w-0 flex items-center gap-2">
                       <button
@@ -298,25 +391,59 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
                         </span>
                       </button>
 
-                      <div className="flex-1 min-w-0">
-                        <p
-                          className={`text-[13px] sm:text-sm font-medium leading-snug line-clamp-2 sm:truncate ${
-                            isDone
-                              ? 'text-slate-400 dark:text-slate-500 line-through'
-                              : 'text-slate-800 dark:text-slate-100'
-                          }`}
+                      {lessonReady ? (
+                        <button
+                          type="button"
+                          onClick={() => onOpenLesson(topic.id)}
+                          className="flex-1 min-w-0 text-left cursor-pointer group"
                         >
-                          {topic.name}
-                        </p>
-                        {isGlobalSearch && (
-                          <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            {SUBJECTS[topic.subIndex].shortName} · SS{topic.ssLevel}
+                          <p
+                            className={`text-[13px] sm:text-sm font-medium leading-snug line-clamp-2 sm:truncate group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition-colors ${
+                              isDone
+                                ? 'text-slate-400 dark:text-slate-500 line-through'
+                                : 'text-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            {topic.name}
                           </p>
-                        )}
-                      </div>
+                          {metaParts.length > 0 && (
+                            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums truncate">
+                              {metaParts.join(' · ')}
+                            </p>
+                          )}
+                        </button>
+                      ) : (
+                        <div className="flex-1 min-w-0">
+                          <p
+                            className={`text-[13px] sm:text-sm font-medium leading-snug line-clamp-2 sm:truncate ${
+                              isDone
+                                ? 'text-slate-400 dark:text-slate-500 line-through'
+                                : 'text-slate-800 dark:text-slate-100'
+                            }`}
+                          >
+                            {topic.name}
+                          </p>
+                          {metaParts.length > 0 && (
+                            <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums truncate">
+                              {metaParts.join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {lessonReady && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenLesson(topic.id)}
+                          className="min-h-[34px] sm:min-h-[36px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 text-[11px] sm:text-xs font-medium inline-flex items-center gap-1 whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          <BookOpen className="w-3.5 h-3.5 hidden sm:inline" />
+                          <span>Study</span>
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => onQuickLogTopic(topic.id)}
@@ -333,7 +460,7 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
                         onChange={(e) =>
                           onSetStatus(topic.id, Number(e.target.value) as TopicStatus)
                         }
-                        className={`min-h-[34px] sm:min-h-[36px] max-w-[106px] sm:max-w-none rounded-lg border px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium outline-none cursor-pointer transition-colors ${STATUS_META[status].selectClass}`}
+                        className={`min-h-[34px] sm:min-h-[36px] max-w-[98px] sm:max-w-none rounded-lg border px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium outline-none cursor-pointer transition-colors ${STATUS_META[status].selectClass}`}
                       >
                         {([0, 1, 2, 3] as const).map((code) => (
                           <option
@@ -356,3 +483,4 @@ export const SubjectsView: React.FC<SubjectsViewProps> = ({
     </div>
   );
 };
+
